@@ -1,17 +1,26 @@
-# Entorno virtual
-venv/
+# --- Entorno y Variables Sensibles ---
 .venv/
-env/
-
-# Base de datos local
-*.sqlite3
-
-# Archivos de caché de Python
-__pycache__/
-*.pyc
-
-# Configuración del entorno y claves secretas
 .env
 
-# Configuraciones locales de VS Code
+# --- Backend (Python / Django) ---
+__pycache__/
+*.py[cod]
+*$py.class
+staticfiles/
+media/
+
+# --- Frontend (Flutter / Dart) ---
+frontend/.dart_tool/
+frontend/.fvm/
+frontend/.idea/
+frontend/.packages
+frontend/build/
+frontend/.pub-cache/
+frontend/.pub/
+
+# --- IDEs y Cobertura ---
 .vscode/
+.idea/
+.pytest_cache/
+.coverage
+htmlcov/    
