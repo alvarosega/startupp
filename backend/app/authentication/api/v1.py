@@ -1,44 +1,96 @@
-from ninja import Router
+from datetime import datetime, timezone
+from django.contrib.auth.hashers import make_password
 from django.core.exceptions import ValidationError
-from app.authentication.schemas import (
-    UserRegisterSchema,
-    LoginSchema,
-    UserResponseSchema,
-    RequestResetPasswordSchema,
-    VerifyOTPResetPasswordSchema
-)
-from app.authentication.services import AuthService
+from django.db import transaction
 
-router = Router(tags=["Authentication"])
+from app.authentication.models import User, UserRole
+from app.authentication.selectors import UserSelector
+from app.authentication.schemas import CustomerRegisterSchema, DriverRegisterSchema
+from app.authentication.jwt import create_access_token, create_refresh_token
 
-@router.post("/register", response={201: UserResponseSchema, 400: dict})
-def register(request, payload: UserRegisterSchema):
-    try:
-        user = AuthService.register_user(payload)
-        return 201, user
-    except ValidationError as e:
-        return 400, {"message": str(e.message)}
+# Versión vigente de términos y condiciones
+CURRENT_TERMS_VERSION = "1.0"
 
-@router.post("/login/customer", response={200: dict, 400: dict})
-def login_customer(request, payload: LoginSchema):
-    try:
-        user = AuthService.authenticate_user(payload.email, payload.password, target_role="CUSTOMER")
-        return 200, {"message": "Autenticación exitosa", "user_id": str(user.id)}
-    except ValidationError as e:
-        return 400, {"message": str(e.message)}
+class AuthService:
+    @staticmethod
+    def _validate_common_registration(email: str, phone: str, terms_accepted: bool) -> None:
+        if not terms_accepted:
+            raise ValidationError("Debe aceptar los términos y condiciones.")
+        if UserSelector.get_by_email(email):
+            raise ValidationError("El correo electrónico ya está registrado.")
+        if UserSelector.get_by_phone(phone):
+            raise ValidationError("El número de teléfono ya está registrado.")
 
-@router.post("/password/reset-request", response={200: dict, 400: dict})
-def request_reset_password(request, payload: RequestResetPasswordSchema):
-    try:
-        AuthService.generate_reset_otp(payload.email)
-        return 200, {"message": "Código OTP enviado al correo electrónico."}
-    except ValidationError as e:
-        return 400, {"message": str(e.message)}
+    @staticmethod
+    @transaction.atomic
+    def register_customer(data: CustomerRegisterSchema) -> dict:
+        AuthService._validate_common_registration(data.email, data.phone, data.terms_accepted)
 
-@router.post("/password/reset-verify", response={200: dict, 400: dict})
-def verify_reset_password(request, payload: VerifyOTPResetPasswordSchema):
-    try:
-        AuthService.reset_password_with_otp(payload.email, payload.otp_code, payload.new_password)
-        return 200, {"message": "Contraseña actualizada exitosamente. Inicie sesión nuevamente."}
-    except ValidationError as e:
-        return 400, {"message": str(e.message)}
+        now = datetime.now(timezone.utc)
+        user = User.objects.create(
+            email=data.email,
+            phone=data.phone,
+            country_code=data.country_code,
+            password=make_password(data.password),
+            first_name=data.first_name,
+            last_name=data.last_name,
+            role=UserRole.CUSTOMER,
+            is_active=True,
+            terms_accepted_at=now,
+            terms_version=CURRENT_TERMS_VERSION
+        )
+
+        access_token = create_access_token(user)
+        refresh_token = create_refresh_token(user)
+
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "user": user,
+            "driver_status": None
+        }
+
+    @staticmethod
+    @transaction.atomic
+    def register_driver(data: DriverRegisterSchema) -> dict:
+        AuthService._validate_common_registration(data.email, data.phone, data.terms_accepted)
+
+        # Importación tardía para evitar acoplamiento circular con el módulo shipping
+        # NOTA: ShippingService debe exponer .is_ci_available() y .create_driver_profile()
+        try:
+            from app.shipping.services import ShippingService
+            if not ShippingService.is_ci_available(data.ci_number):
+                raise ValidationError("El número de documento (CI) ya está registrado.")
+        except ImportError:
+            # Fallback temporal si el módulo shipping aún no ha sido creado
+            ShippingService = None
+
+        now = datetime.now(timezone.utc)
+        user = User.objects.create(
+            email=data.email,
+            phone=data.phone,
+            country_code=data.country_code,
+            password=make_password(data.password),
+            first_name=data.first_name,
+            last_name=data.last_name,
+            role=UserRole.DRIVER,
+            is_active=True,
+            terms_accepted_at=now,
+            terms_version=CURRENT_TERMS_VERSION
+        )
+
+        driver_status = "PENDING_APPROVAL"
+        if ShippingService:
+            ShippingService.create_driver_profile(user_id=user.id, ci_number=data.ci_number)
+
+        access_token = create_access_token(user)
+        refresh_token = create_refresh_token(user)
+
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "user": user,
+            "driver_status": driver_status
+        }

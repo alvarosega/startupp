@@ -22,7 +22,16 @@ INSTALLED_APPS = [
     'django.contrib.gis',  # Motor espacial PostGIS
     'corsheaders',         # Manejo de CORS
     'storages',            # Integración de almacenamiento MinIO
+    'app.authentication.apps.AuthenticationConfig',
 ]
+
+
+AUTH_USER_MODEL = 'authentication.User'
+
+JWT_ACCESS_TOKEN_LIFETIME = 900       # 15 minutos
+JWT_REFRESH_TOKEN_CUSTOMER = 604800   # 7 días
+JWT_REFRESH_TOKEN_ADMIN = 43200       # 12 horas
+
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',

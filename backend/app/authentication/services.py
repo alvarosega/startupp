@@ -1,20 +1,32 @@
-import random
 from datetime import datetime, timezone
-from django.contrib.auth.hashers import make_password, check_password
+from django.contrib.auth.hashers import make_password
 from django.core.exceptions import ValidationError
-from django.core.cache import cache
+from django.db import transaction
+
 from app.authentication.models import User, UserRole
 from app.authentication.selectors import UserSelector
-from app.authentication.schemas import UserRegisterSchema
+from app.authentication.schemas import CustomerRegisterSchema, DriverRegisterSchema
+from app.authentication.jwt import create_access_token, create_refresh_token
+
+# Versión vigente de términos y condiciones
+CURRENT_TERMS_VERSION = "1.0"
 
 class AuthService:
     @staticmethod
-    def register_user(data: UserRegisterSchema) -> User:
-        if UserSelector.get_by_email(data.email):
+    def _validate_common_registration(email: str, phone: str, terms_accepted: bool) -> None:
+        if not terms_accepted:
+            raise ValidationError("Debe aceptar los términos y condiciones.")
+        if UserSelector.get_by_email(email):
             raise ValidationError("El correo electrónico ya está registrado.")
-        if UserSelector.get_by_phone(data.phone):
+        if UserSelector.get_by_phone(phone):
             raise ValidationError("El número de teléfono ya está registrado.")
 
+    @staticmethod
+    @transaction.atomic
+    def register_customer(data: CustomerRegisterSchema) -> dict:
+        AuthService._validate_common_registration(data.email, data.phone, data.terms_accepted)
+
+        now = datetime.now(timezone.utc)
         user = User.objects.create(
             email=data.email,
             phone=data.phone,
@@ -22,55 +34,63 @@ class AuthService:
             password=make_password(data.password),
             first_name=data.first_name,
             last_name=data.last_name,
-            role=data.role
+            role=UserRole.CUSTOMER,
+            is_active=True,
+            terms_accepted_at=now,
+            terms_version=CURRENT_TERMS_VERSION
         )
-        return user
+
+        access_token = create_access_token(user)
+        refresh_token = create_refresh_token(user)
+
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "user": user,
+            "driver_status": None
+        }
 
     @staticmethod
-    def authenticate_user(email: str, password: str, target_role: str) -> User:
-        user = UserSelector.get_by_email(email)
-        if not user or not check_password(password, user.password):
-            raise ValidationError("Credenciales inválidas.")
-        
-        if not user.is_active:
-            raise ValidationError("La cuenta se encuentra desactivada.")
-            
-        if user.role != target_role and user.role != UserRole.SUPER_ADMIN:
-            raise ValidationError("No tiene permisos para acceder a este portal.")
+    @transaction.atomic
+    def register_driver(data: DriverRegisterSchema) -> dict:
+        AuthService._validate_common_registration(data.email, data.phone, data.terms_accepted)
 
-        user.last_login_at = datetime.now(timezone.utc)
-        user.save(update_fields=['last_login_at'])
-        return user
+        # Importación tardía para evitar acoplamiento circular con el módulo shipping
+        # NOTA: ShippingService debe exponer .is_ci_available() y .create_driver_profile()
+        try:
+            from app.shipping.services import ShippingService
+            if not ShippingService.is_ci_available(data.ci_number):
+                raise ValidationError("El número de documento (CI) ya está registrado.")
+        except ImportError:
+            # Fallback temporal si el módulo shipping aún no ha sido creado
+            ShippingService = None
 
-    @staticmethod
-    def generate_reset_otp(email: str) -> str:
-        user = UserSelector.get_by_email(email)
-        if not user:
-            raise ValidationError("Usuario no encontrado.")
+        now = datetime.now(timezone.utc)
+        user = User.objects.create(
+            email=data.email,
+            phone=data.phone,
+            country_code=data.country_code,
+            password=make_password(data.password),
+            first_name=data.first_name,
+            last_name=data.last_name,
+            role=UserRole.DRIVER,
+            is_active=True,
+            terms_accepted_at=now,
+            terms_version=CURRENT_TERMS_VERSION
+        )
 
-        otp_code = f"{random.randint(100000, 999999)}"
-        cache_key = f"otp:reset_password:{user.id}"
-        cache.set(cache_key, otp_code, timeout=600)
-        return otp_code
+        driver_status = "PENDING_APPROVAL"
+        if ShippingService:
+            ShippingService.create_driver_profile(user_id=user.id, ci_number=data.ci_number)
 
-    @staticmethod
-    def reset_password_with_otp(email: str, otp_code: str, new_password: str) -> None:
-        user = UserSelector.get_by_email(email)
-        if not user:
-            raise ValidationError("Usuario no encontrado.")
+        access_token = create_access_token(user)
+        refresh_token = create_refresh_token(user)
 
-        cache_key = f"otp:reset_password:{user.id}"
-        stored_otp = cache.get(cache_key)
-
-        if not stored_otp or stored_otp != otp_code:
-            raise ValidationError("El código OTP es inválido o ha expirado.")
-
-        user.password = make_password(new_password)
-        user.token_version += 1
-        user.save(update_fields=['password', 'token_version'])
-        cache.delete(cache_key)
-
-    @staticmethod
-    def invalidate_all_sessions(user: User) -> None:
-        user.token_version += 1
-        user.save(update_fields=['token_version'])
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "user": user,
+            "driver_status": driver_status
+        }

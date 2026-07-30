@@ -26,6 +26,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_phone_verified = models.BooleanField(default=False)
     needs_password_change = models.BooleanField(default=False)
     
+    # Trazabilidad legal de Términos y Condiciones
+    terms_accepted_at = models.DateTimeField(null=True, blank=True)
+    terms_version = models.CharField(max_length=10, null=True, blank=True)
+    
     mfa_secret = models.CharField(max_length=32, null=True, blank=True)
     permissions = models.JSONField(null=True, blank=True)
     token_version = models.IntegerField(default=1)
