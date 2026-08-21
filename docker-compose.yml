@@ -92,7 +92,33 @@ services:
       - minio_data:/data
     networks:
       - delivery_net
-
+  django:
+    build: .
+    container_name: delivery_django
+    restart: always
+    environment:
+      - POSTGRES_HOST=pgbouncer
+      - REDIS_HOST=redis
+      - MINIO_HOST=minio
+      - DATABASE_URL=${DATABASE_URL}
+      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:-django-insecure-dev}
+      - DEBUG=${DEBUG:-True}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-*}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    volumes:
+      - .:/app   # Monta el código para desarrollo (hot-reload)
+    networks:
+      - delivery_net
 networks:
   delivery_net:
     driver: bridge

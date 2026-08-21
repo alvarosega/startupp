@@ -72,7 +72,7 @@ DATABASES = {
         'NAME': os.getenv('POSTGRES_DB', 'delivery_db'),
         'USER': os.getenv('POSTGRES_USER', 'delivery_user'),
         'PASSWORD': os.getenv('POSTGRES_PASSWORD', 'delivery_pass_dev'),
-        'HOST': '127.0.0.1',
+        'HOST': os.getenv('POSTGRES_HOST', 'db'),          # Cambio: usa variable de entorno
         'PORT': os.getenv('PGBOUNCER_PORT', '6432'),
         'DISABLE_SERVER_SIDE_CURSORS': True,
         'PREPARE_THRESHOLD': None,
@@ -82,7 +82,7 @@ DATABASES = {
         'NAME': os.getenv('POSTGRES_DB', 'delivery_db'),
         'USER': os.getenv('POSTGRES_USER', 'delivery_user'),
         'PASSWORD': os.getenv('POSTGRES_PASSWORD', 'delivery_pass_dev'),
-        'HOST': '127.0.0.1',
+        'HOST': os.getenv('POSTGRES_HOST', 'db'),          # Cambio: misma variable
         'PORT': os.getenv('POSTGRES_PORT', '5432'),
     }
 }
@@ -96,7 +96,7 @@ AUTH_PASSWORD_VALIDATORS = [
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
-        'LOCATION': f"redis://127.0.0.1:{os.getenv('REDIS_PORT', '6379')}/1",
+        'LOCATION': f"redis://{os.getenv('REDIS_HOST', 'redis')}:{os.getenv('REDIS_PORT', '6379')}/1",
     }
 }
 # Localización
@@ -113,9 +113,8 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 AWS_ACCESS_KEY_ID = os.getenv('MINIO_ROOT_USER', 'minio_admin')
 AWS_SECRET_ACCESS_KEY = os.getenv('MINIO_ROOT_PASSWORD', 'minio_pass_dev')
 AWS_STORAGE_BUCKET_NAME = os.getenv('MINIO_STORAGE_BUCKET_NAME', 'delivery-media')
-AWS_S3_ENDPOINT_URL = f"http://127.0.0.1:{os.getenv('MINIO_PORT', '9000')}"
+AWS_S3_ENDPOINT_URL = f"http://{os.getenv('MINIO_HOST', 'minio')}:{os.getenv('MINIO_PORT', '9000')}"
 AWS_S3_FILE_OVERWRITE = False
-
 # CORS
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 
